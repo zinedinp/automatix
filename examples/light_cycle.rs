@@ -30,7 +30,7 @@ fn main() {
         ("magenta", [255, 0, 255]),
         ("white", [255, 255, 255]),
     ];
-    let mut wait = |hub: &mut Automatix, how_long: Duration| {
+    let wait = |hub: &mut Automatix, how_long: Duration| {
         let until = Instant::now() + how_long;
         while Instant::now() < until {
             hub.drain().for_each(drop);
@@ -80,6 +80,11 @@ fn main() {
     let mut refused = 0;
     for step in 0..120_u16 {
         let hue = f32::from(step) / 120.0 * 6.0;
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "v is clamped to 0..=1, so v * 255 fits in a u8"
+        )]
         let part = |offset: f32| {
             let d = ((hue + offset) % 6.0 - 3.0).abs();
             let v = (d - 1.0).clamp(0.0, 1.0);

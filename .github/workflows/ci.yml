@@ -43,7 +43,8 @@ jobs:
             . "$HOME/.cargo/env"
             cargo test --all-features
 
-  # The Rust side on every other system: no C cross compiler needed.
+  # The Rust side on every other system. Only the examples' window crate
+  # (minifb) compiles C: one file that needs just stdint.h and stddef.h.
   check:
     name: check (${{ matrix.target }})
     strategy:
@@ -62,6 +63,17 @@ jobs:
         with:
           targets: ${{ matrix.target }}
           components: clippy
+      - name: aarch64 Linux C compiler
+        if: matrix.target == 'aarch64-unknown-linux-gnu'
+        run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu
+      # No NetBSD sysroot on the runner: clang's own headers are enough, and
+      # clippy never links.
+      - name: NetBSD C compiler
+        if: matrix.target == 'x86_64-unknown-netbsd'
+        run: |
+          echo "CC_x86_64_unknown_netbsd=clang" >> "$GITHUB_ENV"
+          echo "CFLAGS_x86_64_unknown_netbsd=-ffreestanding" >> "$GITHUB_ENV"
+          echo "AR_x86_64_unknown_netbsd=ar" >> "$GITHUB_ENV"
       - run: cargo clippy --target ${{ matrix.target }} --features ${{ matrix.features }} --all-targets
 
   # SDL for phones: built, not yet run on a device. Failures here say what
