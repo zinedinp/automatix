@@ -525,6 +525,12 @@ impl Backend {
                     pad.audio.set(control);
                     effect(&pad.audio.report())
                 }
+                Command::Sensors { on, .. } => {
+                    let gyro = SDL_SetGamepadSensorEnabled(handle, SDL_SENSOR_GYRO, on);
+                    // A pad without an accelerometer still has its gyro.
+                    SDL_SetGamepadSensorEnabled(handle, SDL_SENSOR_ACCEL, on);
+                    gyro
+                }
                 // The hub checked the caps; nothing to send.
                 Command::TriggerEffect { .. } | Command::Audio { .. } => true,
             }

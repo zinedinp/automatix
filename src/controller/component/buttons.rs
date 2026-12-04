@@ -1,10 +1,11 @@
 //! Buttons: every one in a single list in SDL's order (their bits in
-//! [`State::buttons`](crate::State::buttons) follow it), and the groups
-//! with no file of their own: the face buttons and the back paddles.
+//! [`State::buttons`](crate::State::buttons) follow it), the triggers as
+//! buttons after them, and the groups with no file of their own: the face
+//! buttons and the back paddles.
 
 use crate::controller::Controls;
 
-/// A gamepad button by its position, in SDL's order.
+/// A gamepad button by its position, in SDL's order, then the triggers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Button {
     /// The bottom face button (Xbox A, PlayStation Cross, Nintendo B).
@@ -36,11 +37,41 @@ pub enum Button {
     Misc4,
     Misc5,
     Misc6,
+    /// The left trigger pulled past its threshold
+    /// ([`Automatix::set_trigger_threshold`](crate::Automatix::set_trigger_threshold));
+    /// how far stays on [`Axis::LeftTrigger`](crate::Axis::LeftTrigger).
+    LeftTrigger,
+    RightTrigger,
+}
+
+/// Which face button is which on a Nintendo pad, whose A is on the right
+/// and B at the bottom: the opposite of an Xbox pad.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ButtonLayout {
+    /// As the buttons sit: Nintendo's B is [`Button::South`]. SDL's way.
+    #[default]
+    ByPosition,
+    /// As the buttons are labelled: Nintendo's A is [`Button::South`], as
+    /// Xbox's A is, so "A to jump" is A on every pad. Swaps South and East,
+    /// West and North on pads with [`Family::nintendo_layout`](crate::Family::nintendo_layout).
+    ByLabel,
 }
 
 impl Button {
-    /// Every button, in SDL's order.
-    pub const ALL: [Self; 26] = [
+    /// Every button: SDL's, then the triggers.
+    pub const ALL: [Self; 28] = {
+        let mut all = [Self::LeftTrigger; 28];
+        let mut i = 0;
+        while i < Self::SDL.len() {
+            all[i] = Self::SDL[i];
+            i += 1;
+        }
+        all[27] = Self::RightTrigger;
+        all
+    };
+
+    /// The buttons SDL reports, in its order.
+    pub const SDL: [Self; 26] = [
         Self::South,
         Self::East,
         Self::West,
@@ -87,7 +118,22 @@ impl Button {
     /// The button at SDL's index.
     #[must_use]
     pub fn from_index(index: usize) -> Option<Self> {
-        Self::ALL.get(index).copied()
+        Self::SDL.get(index).copied()
+    }
+
+    /// The button as `layout` names it on a pad of `nintendo` layout.
+    #[must_use]
+    pub const fn in_layout(self, layout: ButtonLayout, nintendo: bool) -> Self {
+        if !nintendo || matches!(layout, ButtonLayout::ByPosition) {
+            return self;
+        }
+        match self {
+            Self::South => Self::East,
+            Self::East => Self::South,
+            Self::West => Self::North,
+            Self::North => Self::West,
+            other => other,
+        }
     }
 
     /// Its bit in [`State::buttons`](crate::State::buttons).
@@ -126,6 +172,8 @@ impl Button {
             Self::Misc4 => "misc4",
             Self::Misc5 => "misc5",
             Self::Misc6 => "misc6",
+            Self::LeftTrigger => "left_trigger",
+            Self::RightTrigger => "right_trigger",
         }
     }
 }
@@ -157,5 +205,23 @@ mod tests {
         assert_eq!(Button::from_index(0), Some(Button::South));
         assert_eq!(Button::from_index(20), Some(Button::Touchpad));
         assert_eq!(Button::from_index(26), None);
+        assert_eq!(Button::ALL[..26], Button::SDL);
+        assert_eq!(
+            Button::ALL[26..],
+            [Button::LeftTrigger, Button::RightTrigger]
+        );
+    }
+
+    #[test]
+    fn labels_swap_only_nintendo_faces() {
+        let by_label = ButtonLayout::ByLabel;
+        assert_eq!(Button::South.in_layout(by_label, true), Button::East);
+        assert_eq!(Button::North.in_layout(by_label, true), Button::West);
+        assert_eq!(Button::Start.in_layout(by_label, true), Button::Start);
+        assert_eq!(Button::South.in_layout(by_label, false), Button::South);
+        assert_eq!(
+            Button::East.in_layout(ButtonLayout::ByPosition, true),
+            Button::East
+        );
     }
 }

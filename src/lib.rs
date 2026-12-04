@@ -17,6 +17,9 @@
 //! - Virtual devices (Steam Input, remappers, streaming tools) are marked
 //!   ([`Origin`]), held to a [`VirtualPolicy`], and a remapper's copy of a
 //!   pad silences the pad. Values are clamped and every device rate-limited.
+//! - Per pad and stick: [`Deadzone`], [`StickCurve`], [`ButtonLayout`],
+//!   trigger buttons past [`Automatix::set_trigger_threshold`], rumble
+//!   strength and sensors on demand.
 //! - [`Family`] names the controller for its button glyphs, and
 //!   [`Requirement`] says whether a pad has what a game needs.
 //! - [`Automatix::diagnostics`] finds what keeps a device from working
@@ -57,9 +60,9 @@ pub mod seat;
 pub mod touch;
 
 pub use controller::{
-    AudioFormat, AudioLink, AudioRoute, AudioSupport, Axis, Button, Channel, Codec, Controls,
-    Deadzone, FINGERS, Family, Finger, Fit, MicLight, PadType, Rect, Requirement, Sensor, Side,
-    State, TouchMap, Transport, TriggerEffect, Vendor, Volume,
+    AudioFormat, AudioLink, AudioRoute, AudioSupport, Axis, Button, ButtonLayout, Channel, Codec,
+    Controls, Deadzone, FINGERS, Family, Finger, Fit, MicLight, PadType, Rect, Requirement, Sensor,
+    Side, State, StickCurve, TouchMap, Transport, TriggerEffect, Vendor, Volume,
 };
 pub use device::{Caps, Connection, Device, DeviceId, Kind, Origin, Power};
 pub use diagnostics::{Diagnostic, Feature, Fix, Issue, Reason, Severity};

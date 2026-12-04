@@ -29,11 +29,11 @@ pub use audio::{
     AudioFormat, AudioLink, AudioRoute, AudioSupport, Channel, Codec, MicLight, Transport, Volume,
 };
 pub use axis::Axis;
-pub use buttons::Button;
+pub use buttons::{Button, ButtonLayout};
 pub use motion::Sensor;
 pub(crate) use rumble::{millis, strength};
 pub use shoulder::TriggerEffect;
-pub use stick::Deadzone;
+pub use stick::{Deadzone, StickCurve};
 pub use touchpad::{FINGERS, Finger, Fit, Rect, TouchMap};
 
 /// Which hand: of the sticks, bumpers and triggers.

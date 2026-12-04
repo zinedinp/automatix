@@ -7,7 +7,7 @@ use std::sync::atomic::Ordering;
 
 use super::guard::{self, Budget, Mirrors};
 use super::shared::{Entry, Hub, lock};
-use crate::controller::{Axis, Live};
+use crate::controller::{Axis, Button, Live, Side};
 #[cfg(feature = "controller")]
 use crate::device::{Connection, Power};
 use crate::device::{Device, DeviceId};
@@ -21,7 +21,9 @@ pub(crate) struct Producer {
     hub: Arc<Hub>,
     budget: Budget,
     mirrors: Mirrors,
-    live: HashMap<DeviceId, (Arc<Live>, bool)>,
+    /// Each device's state, whether it is virtual, and whether its face
+    /// buttons sit the Nintendo way.
+    live: HashMap<DeviceId, (Arc<Live>, bool, bool)>,
     muted: HashSet<DeviceId>,
     woken: bool,
 }
@@ -52,7 +54,11 @@ impl Producer {
     pub(crate) fn add(&mut self, device: Device) {
         let id = device.id;
         let is_virtual = device.origin.is_virtual();
+        let nintendo = device.family.is_some_and(crate::Family::nintendo_layout);
         let live = Arc::new(Live::new(self.hub.deadzone));
+        for side in [Side::Left, Side::Right] {
+            live.set_curve(side, self.hub.curve);
+        }
         // A virtual pad with a hardware pad's serial is that pad's copy.
         let twin = device
             .serial
@@ -70,7 +76,7 @@ impl Producer {
             device,
             live: Arc::clone(&live),
         });
-        self.live.insert(id, (live, is_virtual));
+        self.live.insert(id, (live, is_virtual, nintendo));
         self.deliver(Event::Added(id));
         if let Some(twin) = twin {
             if is_virtual {
@@ -158,10 +164,11 @@ impl Producer {
         let Some(event) = sanitize(event) else {
             return;
         };
-        let (live, is_virtual) = match self.live.get(&device) {
-            Some((live, is_virtual)) => (Some(Arc::clone(live)), *is_virtual),
-            None => (None, false),
+        let (live, is_virtual, nintendo) = match self.live.get(&device) {
+            Some((live, is_virtual, nintendo)) => (Some(Arc::clone(live)), *is_virtual, *nintendo),
+            None => (None, false, false),
         };
+        let event = relabel(event, self.hub.layout(), nintendo);
         if let Event::Button {
             button, down: true, ..
         } = event
@@ -201,6 +208,37 @@ impl Producer {
                 return;
             }
             record(&live, &event);
+            self.deliver(event);
+            if let Event::Axis {
+                device,
+                seat,
+                axis,
+                value,
+                time_ns,
+            } = event
+                && let Some(side) = axis.trigger_side()
+            {
+                let button = Button::trigger(side);
+                let threshold = self.hub.trigger_threshold();
+                let held = live.held(button);
+                // Released a little below the threshold, so a trigger
+                // resting on it does not flicker.
+                let down = if held {
+                    value >= threshold * RELEASE
+                } else {
+                    value >= threshold
+                };
+                if down != held {
+                    self.emit(Event::Button {
+                        device,
+                        seat,
+                        button,
+                        down,
+                        time_ns,
+                    });
+                }
+            }
+            return;
         }
         self.deliver(event);
     }
@@ -229,6 +267,42 @@ impl Producer {
         {
             waker();
         }
+    }
+}
+
+/// Where a trigger lets go, as a share of its threshold.
+const RELEASE: f32 = 0.75;
+
+/// `event` with its face buttons named as `layout` names them.
+fn relabel(event: Event, layout: crate::ButtonLayout, nintendo: bool) -> Event {
+    match event {
+        Event::Button {
+            device,
+            seat,
+            button,
+            down,
+            time_ns,
+        } => Event::Button {
+            device,
+            seat,
+            button: button.in_layout(layout, nintendo),
+            down,
+            time_ns,
+        },
+        Event::Pressure {
+            device,
+            seat,
+            button,
+            value,
+            time_ns,
+        } => Event::Pressure {
+            device,
+            seat,
+            button: button.in_layout(layout, nintendo),
+            value,
+            time_ns,
+        },
+        other => other,
     }
 }
 

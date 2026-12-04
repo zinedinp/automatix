@@ -1,7 +1,7 @@
 //! What every thread of the hub shares: the queue, the devices and their
 //! state, the seats, and the driver's status.
 
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::Instant;
 
@@ -9,7 +9,7 @@ use crossbeam_queue::ArrayQueue;
 
 use super::Command;
 use super::builder::{Callback, Waker};
-use crate::controller::{Deadzone, Live};
+use crate::controller::{ButtonLayout, Deadzone, Live, StickCurve};
 use crate::device::{Device, DeviceId};
 use crate::event::Event;
 use crate::seat::Seats;
@@ -52,6 +52,14 @@ pub(crate) struct Hub {
     pub(super) epoch: Instant,
     /// Every new stick's dead zone.
     pub(super) deadzone: Deadzone,
+    /// Every new stick's curve.
+    pub(super) curve: StickCurve,
+    /// [`ButtonLayout`] as 0 (by position) or 1 (by label).
+    pub(super) layout: AtomicU8,
+    /// How far a trigger is pulled to count as pressed, as `f32` bits.
+    pub(super) trigger_threshold: AtomicU32,
+    /// Every rumble's strength factor, as `f32` bits.
+    pub(super) rumble_scale: AtomicU32,
 }
 
 pub(super) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -102,6 +110,27 @@ impl Hub {
     #[cfg(feature = "controller")]
     pub(crate) fn set_hid_seen(&self, seen: Vec<(u16, u16)>) {
         *lock(&self.hid_seen) = seen;
+    }
+
+    pub(super) fn layout(&self) -> ButtonLayout {
+        if self.layout.load(Ordering::Relaxed) == 1 {
+            ButtonLayout::ByLabel
+        } else {
+            ButtonLayout::ByPosition
+        }
+    }
+
+    pub(super) fn set_layout(&self, layout: ButtonLayout) {
+        self.layout
+            .store(u8::from(layout == ButtonLayout::ByLabel), Ordering::Relaxed);
+    }
+
+    pub(super) fn trigger_threshold(&self) -> f32 {
+        f32::from_bits(self.trigger_threshold.load(Ordering::Relaxed))
+    }
+
+    pub(super) fn rumble_scale(&self) -> f32 {
+        f32::from_bits(self.rumble_scale.load(Ordering::Relaxed))
     }
 
     pub(super) fn now_ns(&self) -> u64 {

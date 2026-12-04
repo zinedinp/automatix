@@ -16,6 +16,13 @@ player seats.
   first real press (not stick drift). The game offers it `free_seat()` and
   claims it; the pad shows its seat on its player lights. Remembered devices
   take their seat without asking.
+- **The pad's own settings live here, for every game alike.** Per stick a
+  `Deadzone` and a `StickCurve` (linear, exponential, classic S-curve);
+  `ButtonLayout::ByLabel` makes Nintendo's A the South button, as Xbox's A
+  is; a trigger pulled past `set_trigger_threshold` is also a button
+  (`Button::LeftTrigger`, released a quarter below); `set_rumble_scale`
+  weakens or silences every rumble; `set_sensors` turns a pad's gyro on
+  only while it is needed. Events, `State` and snapshots all see them.
 - **Virtual devices are handled safely.** Steam Input, remappers (ViGEm,
   uinput) and SDL virtual pads are marked by `Origin` and held to a
   `VirtualPolicy` (`Block` for online play). A remapper's copy of a pad mutes

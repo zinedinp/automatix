@@ -4,7 +4,7 @@
 
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering, fence};
 
-use super::{Axis, Button, Deadzone, FINGERS, Finger, Sensor, Side};
+use super::{Axis, Button, Deadzone, FINGERS, Finger, Sensor, Side, StickCurve};
 
 /// A gamepad's (or a seat's) state at one moment.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -100,6 +100,8 @@ pub(crate) struct Live {
     /// Each stick's dead zone, `inner` and `outer` bits packed; set by any
     /// thread, used by the writer.
     deadzones: [AtomicU64; 2],
+    /// Each stick's curve ([`StickCurve::pack`]); set by any thread.
+    curves: [AtomicU64; 2],
 }
 
 fn pack(zone: Deadzone) -> u64 {
@@ -121,6 +123,7 @@ impl Live {
         Self {
             raw_sticks: Default::default(),
             deadzones: std::array::from_fn(|_| AtomicU64::new(pack(deadzone))),
+            curves: Default::default(),
             seq: AtomicU64::new(0),
             buttons: AtomicU64::new(0),
             axes: Default::default(),
@@ -168,7 +171,7 @@ impl Live {
             load(&self.raw_sticks[x as usize]),
             load(&self.raw_sticks[y as usize]),
         ];
-        let after = self.deadzone(side).apply(pair);
+        let after = self.curve(side).apply(self.deadzone(side).apply(pair));
         let before = [load(&self.axes[x as usize]), load(&self.axes[y as usize])];
         self.write(|s| {
             s.axes[x as usize].store(after[0].to_bits(), Ordering::Relaxed);
@@ -191,6 +194,20 @@ impl Live {
     /// Takes effect at the stick's next movement.
     pub(crate) fn set_deadzone(&self, side: Side, zone: Deadzone) {
         self.deadzones[side as usize].store(pack(zone), Ordering::Relaxed);
+    }
+
+    pub(crate) fn curve(&self, side: Side) -> StickCurve {
+        StickCurve::unpack(self.curves[side as usize].load(Ordering::Relaxed))
+    }
+
+    /// Takes effect at the stick's next movement.
+    pub(crate) fn set_curve(&self, side: Side, curve: StickCurve) {
+        self.curves[side as usize].store(curve.pack(), Ordering::Relaxed);
+    }
+
+    /// Whether `button` is held; for the writer.
+    pub(crate) fn held(&self, button: Button) -> bool {
+        self.buttons.load(Ordering::Relaxed) & button.bit() != 0
     }
 
     pub(crate) fn sensor(&self, sensor: Sensor, data: [f32; 3]) {
@@ -334,6 +351,11 @@ mod tests {
         assert!(after[1] > 0.4, "{after:?}");
         assert_eq!(live.raw_stick(Side::Left), [0.1, 0.6]);
         assert_eq!(live.read().stick(Side::Left), after);
+
+        live.set_curve(Side::Left, StickCurve::Exponential(2.0));
+        let (_, curved) = live.stick(Side::Left, Axis::LeftY, 0.6);
+        assert!(curved[1] < after[1], "{curved:?} {after:?}");
+        assert_eq!(live.curve(Side::Right), StickCurve::Linear);
 
         live.set_deadzone(Side::Right, Deadzone::NONE);
         assert_eq!(live.deadzone(Side::Right), Deadzone::NONE);

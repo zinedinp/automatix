@@ -78,6 +78,59 @@ impl Default for Deadzone {
     }
 }
 
+/// How a stick's distance from the centre turns into its value, after the
+/// dead zone; the direction stays.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum StickCurve {
+    /// As far as it is pushed.
+    #[default]
+    Linear,
+    /// The distance to this power (1..=4): finer near the centre, for
+    /// aiming.
+    Exponential(f32),
+    /// Fine near the centre and near the edge, quick between (a
+    /// smoothstep): small corrections and fast turns from one stick.
+    Classic,
+}
+
+impl StickCurve {
+    /// A stick's x and y (-1..=1) through the curve.
+    #[must_use]
+    pub fn apply(self, [x, y]: [f32; 2]) -> [f32; 2] {
+        let length = x.hypot(y);
+        if length <= 0.0 || self == Self::Linear {
+            return [x, y];
+        }
+        let d = length.min(1.0);
+        let curved = match self {
+            Self::Linear => d,
+            Self::Exponential(power) => d.powf(power.clamp(1.0, 4.0)),
+            Self::Classic => d * d * 2.0f32.mul_add(-d, 3.0),
+        };
+        let scale = curved / length;
+        [(x * scale).clamp(-1.0, 1.0), (y * scale).clamp(-1.0, 1.0)]
+    }
+
+    /// Packed into 64 bits, for an atomic.
+    pub(crate) fn pack(self) -> u64 {
+        match self {
+            Self::Linear => 0,
+            Self::Exponential(power) => 1 << 32 | u64::from(power.to_bits()),
+            Self::Classic => 2 << 32,
+        }
+    }
+
+    pub(crate) fn unpack(packed: u64) -> Self {
+        match packed >> 32 {
+            1 => Self::Exponential(f32::from_bits(
+                u32::try_from(packed & 0xffff_ffff).unwrap_or(0),
+            )),
+            2 => Self::Classic,
+            _ => Self::Linear,
+        }
+    }
+}
+
 impl Button {
     /// Pressing `side`'s stick in.
     #[must_use]
@@ -153,6 +206,26 @@ mod tests {
         assert!(close(zone.apply([0.0, -0.95]), [0.0, -1.0]));
         let [dx, dy] = zone.apply([0.7, 0.7]);
         assert!((dx.hypot(dy) - 1.0).abs() < 1e-5 && (dx - dy).abs() < 1e-6);
+    }
+
+    #[test]
+    fn curves_bend_the_distance_and_keep_the_direction() {
+        assert_eq!(StickCurve::Linear.apply([0.3, -0.4]), [0.3, -0.4]);
+        let [x, y] = StickCurve::Exponential(2.0).apply([0.3, -0.4]);
+        assert!((x.hypot(y) - 0.25).abs() < 1e-5, "0.5 squared");
+        assert!((x / y + 0.75).abs() < 1e-5, "same direction");
+        let classic = StickCurve::Classic;
+        assert!(close(classic.apply([0.5, 0.0]), [0.5, 0.0]));
+        assert!(classic.apply([0.1, 0.0])[0] < 0.05);
+        assert!(close(classic.apply([0.0, 1.0]), [0.0, 1.0]));
+        assert_eq!(classic.apply([0.0, 0.0]), [0.0, 0.0]);
+        for curve in [
+            StickCurve::Linear,
+            StickCurve::Exponential(1.5),
+            StickCurve::Classic,
+        ] {
+            assert_eq!(StickCurve::unpack(curve.pack()), curve);
+        }
     }
 
     #[test]

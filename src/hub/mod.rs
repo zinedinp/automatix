@@ -30,8 +30,8 @@ pub use shared::Status;
 use shared::{Hub, lock};
 
 use crate::controller::{
-    AudioControl, AudioRoute, Deadzone, Live, MicLight, Side, State, TriggerEffect, Volume, millis,
-    strength,
+    AudioControl, AudioRoute, ButtonLayout, Deadzone, Live, MicLight, Side, State, StickCurve,
+    TriggerEffect, Volume, millis, strength,
 };
 use crate::device::{Device, DeviceId, Kind};
 use crate::diagnostics::{self, Diagnostic, Feature, Host, Inputs};
@@ -128,7 +128,8 @@ impl Automatix {
         self.producer.flush();
     }
 
-    /// Registers a device read elsewhere.
+    /// Registers a device read elsewhere; a gamepad's family comes from its
+    /// ids and name.
     pub fn feed_device(
         &mut self,
         kind: Kind,
@@ -142,6 +143,14 @@ impl Automatix {
         device.vendor = vendor;
         device.product = product;
         device.path = path;
+        if kind == Kind::Gamepad {
+            device.family = Some(crate::controller::classify(
+                crate::controller::PadType::Unknown,
+                vendor,
+                product,
+                name,
+            ));
+        }
         self.producer.add(device);
         id
     }
@@ -244,6 +253,78 @@ impl Automatix {
         self.live(device).map(|live| live.raw_stick(side))
     }
 
+    /// Gives `side`'s stick of `device` a curve, applied after its dead
+    /// zone; it takes effect at the stick's next movement.
+    ///
+    /// # Errors
+    /// [`CommandError::UnknownDevice`] for a device that is gone.
+    pub fn set_stick_curve(
+        &self,
+        device: DeviceId,
+        side: Side,
+        curve: StickCurve,
+    ) -> Result<(), CommandError> {
+        let live = self.live(device).ok_or(CommandError::UnknownDevice)?;
+        live.set_curve(side, curve);
+        Ok(())
+    }
+
+    /// The curve of `side`'s stick of `device`.
+    #[must_use]
+    pub fn stick_curve(&self, device: DeviceId, side: Side) -> Option<StickCurve> {
+        self.live(device).map(|live| live.curve(side))
+    }
+
+    /// Which Nintendo face button is which, for every pad from the next
+    /// press on. A button held while it changes stays held under its old
+    /// name until let go.
+    pub fn set_button_layout(&self, layout: ButtonLayout) {
+        self.hub.set_layout(layout);
+    }
+
+    #[must_use]
+    pub fn button_layout(&self) -> ButtonLayout {
+        self.hub.layout()
+    }
+
+    /// How far (0.05..=0.95) a trigger is pulled to press its button; it
+    /// lets go a quarter below.
+    pub fn set_trigger_threshold(&self, threshold: f32) {
+        self.hub.trigger_threshold.store(
+            builder::clamp_threshold(threshold).to_bits(),
+            Ordering::Relaxed,
+        );
+    }
+
+    #[must_use]
+    pub fn trigger_threshold(&self) -> f32 {
+        self.hub.trigger_threshold()
+    }
+
+    /// Every rumble's strength from now on, 0 (off) to 1 (as asked).
+    pub fn set_rumble_scale(&self, scale: f32) {
+        self.hub
+            .rumble_scale
+            .store(builder::clamp_scale(scale).to_bits(), Ordering::Relaxed);
+    }
+
+    #[must_use]
+    pub fn rumble_scale(&self) -> f32 {
+        self.hub.rumble_scale()
+    }
+
+    /// Turns `device`'s gyro and accelerometer on or off, whatever
+    /// [`Builder::sensors`] said: on only while a game aims with them
+    /// saves the pad's battery.
+    ///
+    /// # Errors
+    /// The device is gone, has no gyro (with the reason), or too many
+    /// commands are waiting.
+    pub fn set_sensors(&self, device: DeviceId, on: bool) -> Result<(), CommandError> {
+        self.check(device, Feature::Gyro)?;
+        self.command(Command::Sensors { device, on })
+    }
+
     /// The state of every gamepad `seat` owns, as one.
     #[must_use]
     pub fn snapshot(&self, seat: SeatId) -> State {
@@ -330,7 +411,8 @@ impl Automatix {
         lock(&self.hub.seats).pauses_on_focus_loss(seat)
     }
 
-    /// Rumbles a pad: motor strengths in 0..=1 for `duration`.
+    /// Rumbles a pad: motor strengths in 0..=1 for `duration`, times
+    /// [`Self::rumble_scale`].
     ///
     /// # Errors
     /// The device is gone, cannot rumble (with the reason: a streaming
@@ -343,10 +425,14 @@ impl Automatix {
         duration: Duration,
     ) -> Result<(), CommandError> {
         self.check(device, Feature::Rumble)?;
+        let scale = self.hub.rumble_scale();
+        if scale <= 0.0 {
+            return Ok(());
+        }
         self.command(Command::Rumble {
             device,
-            low: strength(low),
-            high: strength(high),
+            low: strength(low * scale),
+            high: strength(high * scale),
             ms: millis(duration),
         })
     }
@@ -363,10 +449,14 @@ impl Automatix {
         duration: Duration,
     ) -> Result<(), CommandError> {
         self.check(device, Feature::TriggerRumble)?;
+        let scale = self.hub.rumble_scale();
+        if scale <= 0.0 {
+            return Ok(());
+        }
         self.command(Command::TriggerRumble {
             device,
-            left: strength(left),
-            right: strength(right),
+            left: strength(left * scale),
+            right: strength(right * scale),
             ms: millis(duration),
         })
     }
@@ -621,6 +711,8 @@ mod tests {
             Err(CommandError::UnknownDevice)
         );
 
+        settings(&mut hub, pad);
+
         // A full queue drops the oldest events.
         for i in 0..40 {
             hub.feed(Event::Key {
@@ -638,5 +730,77 @@ mod tests {
         assert!(hub.device(pad).is_none());
         drop(hub);
         drop(Automatix::builder().build().unwrap());
+    }
+
+    /// Trigger buttons, button layout, curves and rumble strength.
+    fn settings(hub: &mut Automatix, pad: DeviceId) {
+        // A trigger past its threshold is a button; it lets go a little
+        // below, so resting on the threshold does not flicker.
+        hub.drain().for_each(drop);
+        let pull = |value| Event::Axis {
+            device: pad,
+            seat: None,
+            axis: crate::controller::Axis::RightTrigger,
+            value,
+            time_ns: 3,
+        };
+        let trigger = |events: Vec<Event>| {
+            events.iter().find_map(|e| match *e {
+                Event::Button {
+                    button: Button::RightTrigger,
+                    down,
+                    ..
+                } => Some(down),
+                _ => None,
+            })
+        };
+        hub.set_trigger_threshold(0.4);
+        hub.feed(pull(0.3));
+        assert_eq!(trigger(hub.drain().collect()), None);
+        hub.feed(pull(0.45));
+        assert_eq!(trigger(hub.drain().collect()), Some(true));
+        assert!(hub.state(pad).unwrap().held(Button::RightTrigger));
+        hub.feed(pull(0.35));
+        assert_eq!(trigger(hub.drain().collect()), None, "above the release");
+        hub.feed(pull(0.2));
+        assert_eq!(trigger(hub.drain().collect()), Some(false));
+        assert!((hub.trigger_threshold() - 0.4).abs() < f32::EPSILON);
+
+        // Nintendo's A is South once buttons go by label; other pads keep
+        // theirs.
+        let switch = hub.feed_device(Kind::Gamepad, "Pro Controller", 0x057e, 0x2009, None);
+        hub.drain().for_each(drop);
+        let east = |device| Event::Button {
+            device,
+            seat: None,
+            button: Button::East,
+            down: true,
+            time_ns: 4,
+        };
+        hub.set_button_layout(ButtonLayout::ByLabel);
+        hub.feed(east(switch));
+        hub.feed(east(pad));
+        let pressed: Vec<(DeviceId, Button)> = hub
+            .drain()
+            .filter_map(|e| match e {
+                Event::Button { device, button, .. } => Some((device, button)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(pressed, [(switch, Button::South), (pad, Button::East)]);
+        hub.set_button_layout(ButtonLayout::ByPosition);
+
+        // Curves and rumble strength are settings like the dead zone.
+        hub.set_stick_curve(pad, Side::Right, StickCurve::Classic)
+            .unwrap();
+        assert_eq!(hub.stick_curve(pad, Side::Right), Some(StickCurve::Classic));
+        hub.set_rumble_scale(2.0);
+        assert!((hub.rumble_scale() - 1.0).abs() < f32::EPSILON, "clamped");
+        hub.set_rumble_scale(0.0);
+        assert!(
+            hub.rumble(pad, 1.0, 1.0, Duration::from_millis(1)).is_err(),
+            "a pad without motors still says so"
+        );
+        hub.feed_removed(switch);
     }
 }

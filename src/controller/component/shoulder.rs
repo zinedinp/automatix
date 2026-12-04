@@ -13,9 +13,28 @@ impl Button {
             Side::Right => Self::RightShoulder,
         }
     }
+
+    /// `side`'s trigger as a button: held while pulled past the threshold.
+    #[must_use]
+    pub const fn trigger(side: Side) -> Self {
+        match side {
+            Side::Left => Self::LeftTrigger,
+            Side::Right => Self::RightTrigger,
+        }
+    }
 }
 
 impl Axis {
+    /// The trigger this axis is; `None` for the sticks.
+    #[must_use]
+    pub const fn trigger_side(self) -> Option<Side> {
+        match self {
+            Self::LeftTrigger => Some(Side::Left),
+            Self::RightTrigger => Some(Side::Right),
+            _ => None,
+        }
+    }
+
     /// `side`'s trigger (L2, R2, ZL, ZR).
     #[must_use]
     pub const fn trigger(side: Side) -> Self {

@@ -35,6 +35,10 @@ pub(crate) enum Command {
         device: DeviceId,
         control: AudioControl,
     },
+    Sensors {
+        device: DeviceId,
+        on: bool,
+    },
 }
 
 impl Command {
@@ -47,7 +51,8 @@ impl Command {
             | Self::Led { device, .. }
             | Self::PlayerIndex { device, .. }
             | Self::TriggerEffect { device, .. }
-            | Self::Audio { device, .. } => device,
+            | Self::Audio { device, .. }
+            | Self::Sensors { device, .. } => device,
         }
     }
 }

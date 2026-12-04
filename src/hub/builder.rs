@@ -3,7 +3,7 @@
 
 #[cfg(feature = "winit")]
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Instant;
 
@@ -12,7 +12,7 @@ use crossbeam_queue::ArrayQueue;
 use super::Automatix;
 use super::producer::Producer;
 use super::shared::{Hub, Status};
-use crate::controller::Deadzone;
+use crate::controller::{ButtonLayout, Deadzone, StickCurve};
 use crate::error::Error;
 use crate::event::Event;
 use crate::seat::{Mode, SeatId, Seats, VirtualPolicy};
@@ -44,6 +44,28 @@ impl std::fmt::Debug for Delivery {
     }
 }
 
+/// Where a trigger presses its button unless set otherwise.
+pub(super) const DEFAULT_TRIGGER_THRESHOLD: f32 = 0.5;
+
+/// A trigger threshold that a trigger at rest never reaches and a full
+/// pull always does.
+pub(super) fn clamp_threshold(threshold: f32) -> f32 {
+    if threshold.is_finite() {
+        threshold.clamp(0.05, 0.95)
+    } else {
+        DEFAULT_TRIGGER_THRESHOLD
+    }
+}
+
+/// A rumble factor in 0..=1.
+pub(super) fn clamp_scale(scale: f32) -> f32 {
+    if scale.is_finite() {
+        scale.clamp(0.0, 1.0)
+    } else {
+        1.0
+    }
+}
+
 /// Whether a hub lives in this process.
 pub(super) static RUNNING: AtomicBool = AtomicBool::new(false);
 
@@ -57,6 +79,10 @@ pub struct Builder {
     capacity: usize,
     remembered: Vec<(String, SeatId)>,
     deadzone: Deadzone,
+    curve: StickCurve,
+    layout: ButtonLayout,
+    trigger_threshold: f32,
+    rumble_scale: f32,
 }
 
 impl Builder {
@@ -69,6 +95,10 @@ impl Builder {
             capacity: 1024,
             remembered: Vec::new(),
             deadzone: Deadzone::DEFAULT,
+            curve: StickCurve::Linear,
+            layout: ButtonLayout::ByPosition,
+            trigger_threshold: DEFAULT_TRIGGER_THRESHOLD,
+            rumble_scale: 1.0,
         }
     }
 
@@ -105,6 +135,38 @@ impl Builder {
     #[must_use]
     pub const fn deadzone(mut self, deadzone: Deadzone) -> Self {
         self.deadzone = deadzone;
+        self
+    }
+
+    /// Every stick's curve from the start ([`StickCurve::Linear`] unless
+    /// set); single sticks with [`Automatix::set_stick_curve`].
+    #[must_use]
+    pub const fn stick_curve(mut self, curve: StickCurve) -> Self {
+        self.curve = curve;
+        self
+    }
+
+    /// Which Nintendo face button is which; changeable later
+    /// ([`Automatix::set_button_layout`]).
+    #[must_use]
+    pub const fn button_layout(mut self, layout: ButtonLayout) -> Self {
+        self.layout = layout;
+        self
+    }
+
+    /// How far (0..=1) a trigger is pulled to press
+    /// [`Button::LeftTrigger`](crate::Button::LeftTrigger) or
+    /// [`Button::RightTrigger`](crate::Button::RightTrigger); 0.5 unless set.
+    #[must_use]
+    pub fn trigger_threshold(mut self, threshold: f32) -> Self {
+        self.trigger_threshold = clamp_threshold(threshold);
+        self
+    }
+
+    /// Every rumble's strength, 0 (off) to 1 (as asked).
+    #[must_use]
+    pub fn rumble_scale(mut self, scale: f32) -> Self {
+        self.rumble_scale = clamp_scale(scale);
         self
     }
 
@@ -163,6 +225,10 @@ impl Builder {
             sensors: self.sensors,
             epoch: Instant::now(),
             deadzone: self.deadzone,
+            curve: self.curve,
+            layout: AtomicU8::new(u8::from(self.layout == ButtonLayout::ByLabel)),
+            trigger_threshold: AtomicU32::new(self.trigger_threshold.to_bits()),
+            rumble_scale: AtomicU32::new(self.rumble_scale.to_bits()),
         });
         let worker = (threaded && cfg!(feature = "controller")).then(|| {
             let producer = Producer::new(Arc::clone(&hub));

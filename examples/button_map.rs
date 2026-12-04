@@ -314,7 +314,7 @@ impl App {
                     button,
                     down: true,
                     ..
-                } if from == device => Some(Control::Button(button)),
+                } if from == device && !is_trigger(button) => Some(Control::Button(button)),
                 Event::ExtraButton {
                     device: from,
                     index,
@@ -382,7 +382,7 @@ fn first_press(
             button,
             down: true,
             ..
-        } if from == device => Some(Control::Button(button)),
+        } if from == device && !is_trigger(button) => Some(Control::Button(button)),
         Event::ExtraButton {
             device: from,
             index,
@@ -435,13 +435,18 @@ fn blend(from: u32, to: u32, t: f32) -> u32 {
 }
 
 /// Whether nothing is held and every axis is near its rest.
+/// A trigger's button: the trigger's axis already says it.
+const fn is_trigger(button: Button) -> bool {
+    matches!(button, Button::LeftTrigger | Button::RightTrigger)
+}
+
 fn at_rest(state: &State) -> bool {
     state.buttons == 0 && state.axes.iter().all(|v| v.abs() < REST)
 }
 
 /// What `state` and the extra buttons in `extras` hold or have moved far.
 fn held(state: &State, extras: u64) -> Vec<Control> {
-    let buttons = Button::ALL
+    let buttons = Button::SDL
         .into_iter()
         .filter(|&b| state.held(b))
         .map(Control::Button);
@@ -690,6 +695,8 @@ fn shape(control: Control, layout: Layout) -> Shape {
             Button::Misc4 => Shape::Rect(330, 330, 24, 12),
             Button::Misc5 => Shape::Rect(370, 330, 24, 12),
             Button::Misc6 => Shape::Rect(410, 330, 24, 12),
+            Button::LeftTrigger => Shape::Rect(110, 18, 110, 26),
+            Button::RightTrigger => Shape::Rect(420, 18, 110, 26),
         },
         Control::Axis(axis, positive) => {
             let way = if positive { 1 } else { -1 };

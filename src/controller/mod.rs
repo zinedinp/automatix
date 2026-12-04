@@ -20,8 +20,9 @@ pub(crate) mod vendor;
 
 pub(crate) use component::{AudioControl, millis, strength};
 pub use component::{
-    AudioFormat, AudioLink, AudioRoute, AudioSupport, Axis, Button, Channel, Codec, Deadzone,
-    FINGERS, Finger, Fit, MicLight, Rect, Sensor, Side, TouchMap, Transport, TriggerEffect, Volume,
+    AudioFormat, AudioLink, AudioRoute, AudioSupport, Axis, Button, ButtonLayout, Channel, Codec,
+    Deadzone, FINGERS, Finger, Fit, MicLight, Rect, Sensor, Side, StickCurve, TouchMap, Transport,
+    TriggerEffect, Volume,
 };
 pub use controls::{Controls, Requirement};
 pub use family::{Family, PadType, classify};

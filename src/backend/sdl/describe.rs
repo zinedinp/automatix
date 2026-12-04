@@ -129,7 +129,7 @@ pub(super) unsafe fn describe(
         );
 
         let mut controls = Controls::EMPTY;
-        for (index, &button) in Button::ALL.iter().enumerate() {
+        for (index, &button) in Button::SDL.iter().enumerate() {
             let sdl = SDL_GamepadButton(i32::try_from(index).unwrap_or(-1));
             if SDL_GamepadHasButton(pad, sdl) {
                 controls.insert(Controls::button(button));
@@ -139,6 +139,9 @@ pub(super) unsafe fn describe(
             let sdl = SDL_GamepadAxis(i32::try_from(index).unwrap_or(-1));
             if SDL_GamepadHasAxis(pad, sdl) {
                 controls.insert(Controls::axis(axis));
+                if let Some(side) = axis.trigger_side() {
+                    controls.insert(Controls::button(Button::trigger(side)));
+                }
             }
         }
         if SDL_GetNumGamepadTouchpads(pad) > 0 {
