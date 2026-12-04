@@ -1,0 +1,62 @@
+[package]
+name = "automatix"
+version = "0.1.0"
+authors = ["Zinedin Polic"]
+edition = "2024"
+rust-version = "1.100.0"
+description = "Input devices for games: controllers, keyboards, mice and touch, each owned by a player seat"
+license = "MIT OR Apache-2.0"
+categories = ["game-development", "hardware-support"]
+repository = "https://github.com/zinedinp/automatix"
+
+[features]
+default = []
+# Gamepads through SDL3 (joystick, HIDAPI and sensor subsystems only),
+# built from source and linked statically: no DLL to ship.
+controller = ["dep:sdl3-sys"]
+# Keyboards and mice told apart by device, fed from the windowing layer.
+keyboard = []
+# Touch screens, fed from the windowing layer.
+touch = []
+# The winit adapter that feeds `keyboard` and `touch`.
+winit = ["dep:winit"]
+
+[dependencies]
+crossbeam-queue = "0.3.12"
+miraculix = { version = "^0.7.2", default-features = false }
+sdl3-sys = { version = "0.7.4", optional = true, default-features = false, features = [
+    "build-from-source-static",
+    "no-default-subsystems",
+    "sdl-joystick",
+    "sdl-hidapi",
+    "sdl-sensor",
+] }
+winit = { version = "0.30.13", optional = true }
+
+[[example]]
+name = "pads"
+required-features = ["controller"]
+
+# The project's standard: clippy::pedantic, unsafe blocks explained.
+[lints.rust]
+unreachable_pub = "warn"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+undocumented_unsafe_blocks = "warn"
+
+[dev-dependencies]
+minifb = "0.29.0"
+
+[[example]]
+name = "touchpad"
+required-features = ["controller"]
+
+[[example]]
+name = "audio_probe"
+required-features = ["controller"]
+
+[[example]]
+name = "button_map"
+required-features = ["controller"]

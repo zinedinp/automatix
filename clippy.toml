@@ -1,0 +1,6 @@
+# Terms the docs use as words, not code (".." keeps clippy's own list).
+doc-valid-idents = [
+    "PlayStation", "DualSense", "DualShock", "GameCube", "WinUSB", "DsHidMini", "DS4Windows",
+    "ViGEm", "XInput", "Joy-Con", "RHEL", "CentOS", "EndeavourOS", "SteamOS", "DragonFly",
+    "HidHide", "BthPS3", "..",
+]
