@@ -19,6 +19,24 @@ pub(crate) struct Inputs<'a> {
     /// Why the driver last failed to start, while it is retrying.
     pub(crate) driver_error: Option<&'a str>,
     pub(crate) host: Host,
+    /// What the game's window is, as far as the hub has seen.
+    pub(crate) window: Window,
+}
+
+/// The game's window, as the winit adapter's events show it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Window {
+    /// Not fed through the winit adapter: could be either.
+    #[default]
+    Unknown,
+    /// A native Wayland window.
+    #[cfg_attr(
+        not(any(feature = "winit", test)),
+        expect(dead_code, reason = "only the winit adapter sees the window")
+    )]
+    Wayland,
+    /// Any other: X11 (`XWayland` too), Windows, macOS.
+    Other,
 }
 
 /// Every issue found, worst first, with its fixes for the system.
@@ -42,6 +60,17 @@ fn issues(inputs: &Inputs<'_>) -> Vec<Issue> {
     }
     if inputs.host.hidraw_blocked && matches!(inputs.host.os, Os::Linux(_)) {
         issues.push(Issue::NoHidAccess);
+    }
+    // Steam, an X11 client, never sees a native Wayland window focused,
+    // and sends its virtual pads input only while the game's window is.
+    if inputs.host.wayland_session && inputs.window != Window::Other {
+        issues.extend(
+            inputs
+                .devices
+                .iter()
+                .filter(|d| d.kind == Kind::Gamepad && d.origin == Origin::Steam)
+                .map(|d| Issue::SteamInputNeedsX11(d.id)),
+        );
     }
     if inputs.host.os == Os::Windows {
         let has_family = |family| inputs.devices.iter().any(|d| d.family == Some(family));
@@ -144,6 +173,7 @@ mod tests {
             os,
             hidraw_blocked: false,
             dshidmini: DsHidMini::default(),
+            wayland_session: false,
         }
     }
 
@@ -154,6 +184,7 @@ mod tests {
             blocked: &[],
             driver_error: None,
             host: host(os),
+            window: Window::Unknown,
         })
     }
 
@@ -220,6 +251,7 @@ mod tests {
             blocked: &[],
             driver_error: None,
             host: host(os),
+            window: Window::Unknown,
         };
         assert_eq!(
             issues(&inputs(&[], Os::Windows)),
@@ -288,7 +320,9 @@ mod tests {
                 os: Os::Linux(Distro::Debian),
                 hidraw_blocked: true,
                 dshidmini: DsHidMini::default(),
+                wayland_session: false,
             },
+            window: Window::Unknown,
         });
         let kinds: Vec<(Severity, &Issue)> = found.iter().map(|d| (d.severity, &d.issue)).collect();
         assert_eq!(
@@ -317,6 +351,43 @@ mod tests {
     }
 
     #[test]
+    fn steam_input_under_wayland_needs_an_x11_window() {
+        let steam = pad(1, Family::Ps5, Origin::Steam, Controls::FACE);
+        let own = pad(2, Family::Ps5, Origin::Physical, Controls::FACE);
+        let devices = [steam, own];
+        let found = |wayland_session, window| {
+            diagnose(&Inputs {
+                devices: &devices,
+                hid_seen: &[],
+                blocked: &[],
+                driver_error: None,
+                host: Host {
+                    wayland_session,
+                    ..host(Os::Linux(Distro::Arch))
+                },
+                window,
+            })
+            .into_iter()
+            .filter(|d| matches!(d.issue, Issue::SteamInputNeedsX11(_)))
+            .collect::<Vec<_>>()
+        };
+        let wayland = found(true, Window::Wayland);
+        assert_eq!(wayland.len(), 1, "only the pad behind Steam");
+        assert_eq!(wayland[0].issue, Issue::SteamInputNeedsX11(DeviceId(1)));
+        assert_eq!(wayland[0].severity, Severity::Broken);
+        assert_eq!(wayland[0].fixes.len(), 2);
+        assert_eq!(found(true, Window::Unknown).len(), 1, "could be either");
+        assert!(
+            found(true, Window::Other).is_empty(),
+            "an X11 window gets it"
+        );
+        assert!(
+            found(false, Window::Unknown).is_empty(),
+            "no Wayland session"
+        );
+    }
+
+    #[test]
     fn a_failing_driver_is_reported_with_its_words() {
         let found = diagnose(&Inputs {
             devices: &[],
@@ -324,6 +395,7 @@ mod tests {
             blocked: &[],
             driver_error: Some("no joystick support"),
             host: host(Os::FreeBsd),
+            window: Window::Unknown,
         });
         assert_eq!(found.len(), 1);
         assert_eq!(

@@ -20,7 +20,7 @@ mod platform;
 #[cfg(windows)]
 mod windows;
 
-pub(crate) use checks::{Inputs, diagnose};
+pub(crate) use checks::{Inputs, Window, diagnose};
 pub use fix::Fix;
 pub(crate) use platform::Host;
 pub use platform::{Distro, Os, PackageManager};
@@ -78,6 +78,10 @@ pub enum Issue {
     Ps3NeedsSxsMode,
     /// Steam Input wraps this pad and hides its gyro and touchpad.
     SteamInputHidesSensors(DeviceId),
+    /// Linux, Wayland session: Steam Input sends this pad's input only
+    /// while the game's window is an X11 one. Steam, an X11 client, never
+    /// sees a native Wayland window focused, so there the pad does nothing.
+    SteamInputNeedsX11(DeviceId),
     /// A device has `feature` switched off, for `reason`.
     Limited {
         device: DeviceId,
@@ -90,10 +94,11 @@ impl Issue {
     #[must_use]
     pub const fn severity(&self) -> Severity {
         match self {
-            Self::DriverFailed(_) | Self::GameCubeAdapterNeedsWinUsb | Self::Ps3NeedsDriver => {
-                Severity::Broken
-            }
-            Self::Limited {
+            Self::DriverFailed(_)
+            | Self::GameCubeAdapterNeedsWinUsb
+            | Self::Ps3NeedsDriver
+            | Self::SteamInputNeedsX11(_)
+            | Self::Limited {
                 feature: Feature::Input,
                 ..
             } => Severity::Broken,
@@ -108,7 +113,9 @@ impl Issue {
     #[must_use]
     pub const fn device(&self) -> Option<DeviceId> {
         match *self {
-            Self::SteamInputHidesSensors(device) | Self::Limited { device, .. } => Some(device),
+            Self::SteamInputHidesSensors(device)
+            | Self::SteamInputNeedsX11(device)
+            | Self::Limited { device, .. } => Some(device),
             _ => None,
         }
     }
@@ -134,6 +141,12 @@ impl std::fmt::Display for Issue {
             Self::SteamInputHidesSensors(device) => write!(
                 f,
                 "Steam Input hides the gyro and touchpad of controller {}",
+                device.get()
+            ),
+            Self::SteamInputNeedsX11(device) => write!(
+                f,
+                "Steam Input passes controller {} on only to X11 windows: in a native Wayland \
+                 window the game gets nothing from it",
                 device.get()
             ),
             Self::Limited {

@@ -23,7 +23,7 @@ pub enum Distro {
     Debian,
     /// Fedora, RHEL, CentOS, Nobara, ...
     Fedora,
-    /// Arch, Manjaro, EndeavourOS, SteamOS 3, ...
+    /// Arch, Artix, Manjaro, EndeavourOS, SteamOS 3, ...
     Arch,
     /// openSUSE and SUSE.
     OpenSuse,
@@ -126,7 +126,8 @@ fn distro(os_release: &str) -> Distro {
         let found = match id.as_str() {
             "debian" | "ubuntu" => Distro::Debian,
             "fedora" | "rhel" | "centos" => Distro::Fedora,
-            "arch" | "archlinux" | "manjaro" | "steamos" => Distro::Arch,
+            // Artix names no ID_LIKE.
+            "arch" | "archlinux" | "artix" | "manjaro" | "steamos" => Distro::Arch,
             id if id.starts_with("opensuse") || id == "suse" || id == "sles" => Distro::OpenSuse,
             _ => continue,
         };
@@ -143,6 +144,8 @@ pub(crate) struct Host {
     pub(crate) hidraw_blocked: bool,
     /// Windows: PlayStation 3 pads on the DsHidMini driver.
     pub(crate) dshidmini: DsHidMini,
+    /// Linux and the BSDs: a Wayland session (`WAYLAND_DISPLAY` set).
+    pub(crate) wayland_session: bool,
 }
 
 /// What the DsHidMini driver makes of the PlayStation 3 pads plugged in.
@@ -160,6 +163,15 @@ impl Host {
             os: Os::current(),
             hidraw_blocked: cfg!(target_os = "linux") && hidraw_blocked(),
             dshidmini: dshidmini(),
+            wayland_session: cfg!(all(
+                unix,
+                not(any(
+                    target_os = "macos",
+                    target_os = "ios",
+                    target_os = "android"
+                ))
+            )) && std::env::var_os("WAYLAND_DISPLAY")
+                .is_some_and(|v| !v.is_empty()),
         }
     }
 }
@@ -174,22 +186,38 @@ fn dshidmini() -> DsHidMini {
     DsHidMini::default()
 }
 
-/// Whether some `/dev/hidraw*` exists but cannot be opened for reading and
-/// writing.
+/// Whether some `/dev/hidraw*` of a PlayStation, Nintendo or Steam
+/// controller exists but cannot be opened for reading and writing.
+///
+/// Only those: the udev rules open up controllers, and the HID nodes of
+/// keyboards, mice and headsets stay root's on every system.
 fn hidraw_blocked() -> bool {
-    let Ok(entries) = std::fs::read_dir("/dev") else {
+    let Ok(entries) = std::fs::read_dir("/sys/class/hidraw") else {
         return false;
     };
-    entries
-        .filter_map(Result::ok)
-        .filter(|e| e.file_name().to_string_lossy().starts_with("hidraw"))
-        .any(|e| {
-            std::fs::OpenOptions::new()
+    entries.filter_map(Result::ok).any(|e| {
+        let uevent = std::fs::read_to_string(e.path().join("device/uevent")).unwrap_or_default();
+        hid_vendor(&uevent).is_some_and(needs_hidraw)
+            && std::fs::OpenOptions::new()
                 .read(true)
                 .write(true)
-                .open(e.path())
+                .open(std::path::Path::new("/dev").join(e.file_name()))
                 .is_err()
-        })
+    })
+}
+
+/// The vendor in a HID device's `uevent`: `HID_ID=bus:vendor:product`, in
+/// hex.
+fn hid_vendor(uevent: &str) -> Option<u16> {
+    let id = uevent.lines().find_map(|l| l.strip_prefix("HID_ID="))?;
+    let vendor = id.split(':').nth(1)?;
+    u32::from_str_radix(vendor, 16).ok()?.try_into().ok()
+}
+
+/// Whether SDL drives this vendor's pads through their HID nodes.
+fn needs_hidraw(vendor: u16) -> bool {
+    use crate::controller::vendor::{nintendo, sony, valve};
+    [sony::ID, nintendo::ID, valve::ID].contains(&vendor)
 }
 
 #[cfg(test)]
@@ -212,6 +240,7 @@ mod tests {
         );
         assert_eq!(distro("ID=endeavouros\nID_LIKE=arch\n"), Distro::Arch);
         assert_eq!(distro("ID=steamos\nID_LIKE=arch\n"), Distro::Arch);
+        assert_eq!(distro("NAME=\"Artix Linux\"\nID=artix\n"), Distro::Arch);
         assert_eq!(distro("ID=\"opensuse-tumbleweed\"\n"), Distro::OpenSuse);
         assert_eq!(distro("ID=nixos\n"), Distro::Other);
         assert_eq!(distro(""), Distro::Other);
@@ -228,5 +257,19 @@ mod tests {
         assert_eq!(Os::Linux(Distro::Other).package_manager(), None);
         assert_eq!(Os::Android.package_manager(), None);
         assert_eq!(Os::Ios.package_manager(), None);
+    }
+
+    #[test]
+    fn only_controllers_hid_nodes_count() {
+        let uevent = |id| format!("DRIVER=hid-generic\nHID_ID={id}\nHID_NAME=x\n");
+        let dualsense = uevent("0003:0000054C:00000CE6");
+        let joycon = uevent("0005:0000057E:00002006");
+        let mouse = uevent("0003:00001B1C:00001B4C");
+        assert_eq!(hid_vendor(&dualsense), Some(0x054c));
+        assert_eq!(hid_vendor(&joycon), Some(0x057e));
+        assert_eq!(hid_vendor("HID_NAME=x\n"), None);
+        assert!(hid_vendor(&dualsense).is_some_and(needs_hidraw));
+        assert!(hid_vendor(&joycon).is_some_and(needs_hidraw));
+        assert!(!hid_vendor(&mouse).is_some_and(needs_hidraw));
     }
 }

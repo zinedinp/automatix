@@ -48,8 +48,10 @@ pub struct Automatix {
     /// The driver [`Self::drain`] reads under [`Delivery::Poll`].
     #[cfg(feature = "controller")]
     poll: Option<crate::backend::sdl::Starter>,
+    /// winit's devices, by id and kind: on Wayland every device has the
+    /// same id, so the keyboard, the mouse and touch are told apart by kind.
     #[cfg(feature = "winit")]
-    pub(crate) winit_ids: HashMap<winit::event::DeviceId, DeviceId>,
+    pub(crate) winit_ids: HashMap<(winit::event::DeviceId, Kind), DeviceId>,
 }
 
 impl std::fmt::Debug for Automatix {
@@ -594,7 +596,27 @@ impl Automatix {
             blocked: &blocked,
             driver_error: driver_error.as_deref(),
             host: Host::current(),
+            window: self.window(),
         })
+    }
+}
+
+impl Automatix {
+    /// The game's window, as the winit adapter's events show it.
+    #[cfg_attr(
+        not(feature = "winit"),
+        expect(clippy::unused_self, reason = "only the winit adapter sees the window")
+    )]
+    fn window(&self) -> diagnostics::Window {
+        #[cfg(feature = "winit")]
+        if let Some(&(id, _)) = self.winit_ids.keys().next() {
+            return if crate::backend::winit_feed::is_wayland(id) {
+                diagnostics::Window::Wayland
+            } else {
+                diagnostics::Window::Other
+            };
+        }
+        diagnostics::Window::Unknown
     }
 }
 
@@ -712,6 +734,8 @@ mod tests {
         );
 
         settings(&mut hub, pad);
+        #[cfg(all(feature = "winit", feature = "keyboard"))]
+        crate::backend::winit_feed::check_wayland(&mut hub);
 
         // A full queue drops the oldest events.
         for i in 0..40 {

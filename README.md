@@ -73,6 +73,7 @@ ids in its vendor's file.
 | `keyboard` | keyboards and mice by device |
 | `touch` | touch screens |
 | `winit` | feeds `keyboard` and `touch` from winit (raw input on Windows, XInput 2 on X11) |
+| `x11`, `wayland` | winit's backends on Linux and the BSDs, one or both; `winit` alone takes none, so the game's own winit must bring one |
 
 `cargo run --example pads --features controller -- --sensors` prints every
 pad and its input, gives each a seat on its first press, and tests rumble
@@ -80,6 +81,11 @@ pad and its input, gives each a seat on its first press, and tests rumble
 On a DualSense the mute button turns the microphone off and on, d-pad left
 steps the sound between headphones, speaker and both, and d-pad up/down set
 the volume.
+
+`cargo run --example keys --features x11,wayland,keyboard,touch` opens a
+window and prints the keys, mouse buttons, wheel, motion and touches that
+reach the hub through winit, and which backend winit chose. On a Wayland
+session, `env -u WAYLAND_DISPLAY` in front of it tries X11 (XWayland).
 
 `cargo run --example button_map --features controller` opens a window that
 asks for one control after another on the first pad, in its maker's names,
@@ -114,7 +120,7 @@ compiler.
 | System | Gamepads | Keyboard, mouse, touch | Checked by |
 |---|---|---|---|
 | Windows | yes | yes | CI, built and unit-tested here |
-| Linux | yes | yes (one keyboard, one mouse on Wayland) | CI |
+| Linux | yes | yes, X11 and Wayland (one keyboard, one mouse on Wayland) | CI, built and run here (KDE Wayland and XWayland, DualSense over USB) |
 | macOS | yes | yes | CI |
 | FreeBSD | yes | yes | CI (VM) |
 | NetBSD, OpenBSD | not yet built | yes | type-checked |
@@ -124,6 +130,19 @@ compiler.
 ## Limits
 
 - Wayland gives no device ids: all keyboards are one, all mice are one.
+  Nor raw keys, buttons or wheel: there they come from the window's events
+  (pass them to `feed_window_event`), so only while it has focus.
+- Steam Input under a Wayland session sends its virtual pad input only
+  while the game's window is an X11 one: Steam, an X11 client, never sees a
+  native Wayland window focused, so there the pad does nothing.
+  `diagnostics()` reports it (`SteamInputNeedsX11`) with both ways out:
+  Steam Input off, or the window through XWayland (Launch Options
+  `SDL_VIDEODRIVER=x11 env -u WAYLAND_DISPLAY %command%`). It knows the
+  window only from the winit adapter; without it, the report stands on a
+  Wayland session either way.
+- Behind Steam Input the guide button (PS, Home, Xbox) opens Steam's
+  overlay and does not reach the game; while the overlay is open the game
+  gets no pad input at all.
 - SDL tells wired from wireless, not Bluetooth from a dongle.
 - A remapper's pad is only recognised by its name, path or serial, or by
   pressing the same buttons as a hardware pad.

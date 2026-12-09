@@ -11,4 +11,4 @@
 #[cfg(feature = "controller")]
 pub(crate) mod sdl;
 #[cfg(feature = "winit")]
-mod winit_feed;
+pub(crate) mod winit_feed;

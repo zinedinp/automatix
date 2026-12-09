@@ -4,6 +4,7 @@
 use std::time::{Duration, Instant};
 
 use automatix::{Automatix, Delivery, Kind, Mode};
+use miraculix::cast::Cast;
 
 fn main() {
     let mut hub = Automatix::builder()
@@ -80,15 +81,10 @@ fn main() {
     let mut refused = 0;
     for step in 0..120_u16 {
         let hue = f32::from(step) / 120.0 * 6.0;
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "v is clamped to 0..=1, so v * 255 fits in a u8"
-        )]
-        let part = |offset: f32| {
+        let part = |offset: f32| -> u8 {
             let d = ((hue + offset) % 6.0 - 3.0).abs();
             let v = (d - 1.0).clamp(0.0, 1.0);
-            (v * 255.0).round() as u8
+            (v * 255.0).round().saturating_as()
         };
         let rgb = [part(0.0), part(4.0), part(2.0)];
         if let Err(error) = hub.set_led(pad.id, rgb) {

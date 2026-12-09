@@ -67,6 +67,10 @@ const STEAM_INPUT_OFF: Fix = Fix::Steps(
     "In Steam, open the game's Properties > Controller and choose \"Disable Steam Input\", \
      so the game reads the controller itself.",
 );
+const X11_WINDOW: Fix = Fix::Steps(
+    "Or open the game's window through XWayland: in Steam, set the game's Properties > \
+     General > Launch Options to \"SDL_VIDEODRIVER=x11 env -u WAYLAND_DISPLAY %command%\".",
+);
 const CONNECT_DIRECTLY: Fix = Fix::Steps(
     "Connect the controller to this computer directly, or turn on rumble and motion \
      forwarding in the remapping or streaming tool.",
@@ -130,6 +134,7 @@ pub(super) fn fixes(issue: &Issue, os: Os) -> Vec<Fix> {
             reason: Reason::Remapper,
             ..
         } => vec![CONNECT_DIRECTLY],
+        Issue::SteamInputNeedsX11(_) => vec![STEAM_INPUT_OFF, X11_WINDOW],
         Issue::SteamInputHidesSensors(_)
         | Issue::Limited {
             reason: Reason::SteamInput,

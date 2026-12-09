@@ -28,6 +28,11 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-features --all-targets
       - run: cargo clippy --no-default-features --all-targets
+      # Each of winit's backends alone, where there are two.
+      - if: runner.os == 'Linux'
+        run: cargo clippy --no-default-features --features x11,keyboard,touch --lib
+      - if: runner.os == 'Linux'
+        run: cargo clippy --no-default-features --features wayland,keyboard,touch --lib
       - run: cargo test --all-features
 
   freebsd:
@@ -51,8 +56,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { target: aarch64-unknown-linux-gnu, features: "keyboard,touch,winit" }
-          - { target: x86_64-unknown-netbsd, features: "keyboard,touch,winit" }
+          - { target: aarch64-unknown-linux-gnu, features: "keyboard,touch,x11,wayland" }
+          - { target: x86_64-unknown-netbsd, features: "keyboard,touch,x11,wayland" }
           - { target: aarch64-apple-ios, features: "keyboard,touch,winit" }
           # winit on Android needs the app to pick an activity feature.
           - { target: aarch64-linux-android, features: "keyboard,touch" }

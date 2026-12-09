@@ -1,9 +1,9 @@
 [package]
 name = "automatix"
-version = "0.1.1"
+version = "0.2.0"
 authors = ["Zinedin Polic"]
 edition = "2024"
-rust-version = "1.100.0"
+rust-version = "1.100.1"
 description = "Input devices for games: controllers, keyboards, mice and touch, each owned by a player seat"
 license = "MIT OR Apache-2.0"
 categories = ["game-development", "hardware-support"]
@@ -20,10 +20,14 @@ keyboard = []
 touch = []
 # The winit adapter that feeds `keyboard` and `touch`.
 winit = ["dep:winit"]
+# winit's backends on Linux and the BSDs; take one or both (with neither,
+# the game's own winit must bring one). Wayland is loaded at run time.
+x11 = ["winit", "winit/x11"]
+wayland = ["winit", "winit/wayland", "winit/wayland-dlopen"]
 
 [dependencies]
 crossbeam-queue = "0.3.12"
-miraculix = { version = "^0.7.2", default-features = false }
+miraculix = { version = "^0.8.4", default-features = false }
 sdl3-sys = { version = "0.7.4", optional = true, default-features = false, features = [
     "build-from-source-static",
     "no-default-subsystems",
@@ -34,7 +38,9 @@ sdl3-sys = { version = "0.7.4", optional = true, default-features = false, featu
     # skips SDL's check that refuses to build without their dev packages.
     "sdl-unix-console-build",
 ] }
-winit = { version = "0.30.13", optional = true }
+# No default features: the window's decorations and the backends are the
+# game's to choose (`x11`, `wayland` above, or its own winit).
+winit = { version = "0.30.13", optional = true, default-features = false }
 
 [[example]]
 name = "pads"
@@ -53,6 +59,15 @@ undocumented_unsafe_blocks = "warn"
 # backend on phones, so those two examples are desktop-only.
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dev-dependencies]
 minifb = "0.29.0"
+# The keys example's window: softbuffer paints it (a Wayland window shows
+# only once drawn), through winit's raw-window-handle.
+softbuffer = "0.4"
+winit = { version = "0.30.13", default-features = false, features = [
+    "rwh_06",
+    "x11",
+    "wayland",
+    "wayland-dlopen",
+] }
 
 [[example]]
 name = "touchpad"
@@ -65,3 +80,7 @@ required-features = ["controller"]
 [[example]]
 name = "button_map"
 required-features = ["controller"]
+
+[[example]]
+name = "keys"
+required-features = ["winit", "keyboard", "touch"]

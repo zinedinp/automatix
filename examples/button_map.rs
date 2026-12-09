@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 
 use automatix::{
     Automatix, Axis, Button, Caps, Controls, Delivery, Device, DeviceId, Event, Family, Kind, Mode,
-    SeatId, State, Vendor,
+    Origin, SeatId, State, Vendor,
 };
 use minifb::{Key, KeyRepeat, Window, WindowOptions};
 use miraculix::cast::Cast;
@@ -137,7 +137,7 @@ fn main() {
         if pad.is_none() {
             pad = hub.devices().into_iter().find(|d| d.kind == Kind::Gamepad);
             if let Some(found) = &pad {
-                app.steps = steps_for(found.controls);
+                app.steps = steps_for(found.controls, found.origin);
                 println!(
                     "{} ({} steps, {} extra buttons)",
                     describe(found),
@@ -348,11 +348,14 @@ impl App {
     }
 }
 
-/// The steps for a pad with `controls`, in [`ORDER`].
-fn steps_for(controls: Controls) -> Vec<Control> {
+/// The steps for a pad with `controls`, in [`ORDER`]. Behind Steam Input
+/// the guide button opens Steam's overlay instead of reaching the game, so
+/// it is not asked for.
+fn steps_for(controls: Controls, origin: Origin) -> Vec<Control> {
     ORDER
         .into_iter()
         .filter(|&control| match control {
+            Control::Button(Button::Guide) if origin == Origin::Steam => false,
             Control::Button(button) => controls.contains(Controls::button(button)),
             Control::Axis(axis, _) => controls.contains(Controls::axis(axis)),
             Control::Extra(_) => false,

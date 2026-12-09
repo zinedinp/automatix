@@ -1,6 +1,10 @@
 //! Keyboards, mice and touch screens from winit, told apart by device:
-//! raw input on Windows, XInput 2 on X11. Wayland gives no device ids, so
-//! there every keyboard is one and every mouse is one.
+//! raw input on Windows, XInput 2 on X11.
+//!
+//! Wayland gives no device ids: every device has winit's dummy id, so there
+//! every keyboard is one and every mouse is one. Nor does it give raw keys,
+//! buttons or wheel, only motion: there those come from the window's events,
+//! and so only while it has focus.
 
 use winit::event::{DeviceEvent, ElementState, MouseScrollDelta, TouchPhase, WindowEvent};
 
@@ -15,7 +19,15 @@ impl Automatix {
     /// wheel); the device is registered on first sight.
     pub fn feed_device_event(&mut self, id: winit::event::DeviceId, event: &DeviceEvent) {
         if matches!(event, DeviceEvent::Removed) {
-            if let Some(device) = self.winit_ids.remove(&id) {
+            let mut gone = Vec::new();
+            self.winit_ids.retain(|&(of, _), &mut device| {
+                let keep = of != id;
+                if !keep {
+                    gone.push(device);
+                }
+                keep
+            });
+            for device in gone {
                 self.feed_removed(device);
             }
             return;
@@ -43,29 +55,17 @@ impl Automatix {
                 button: mouse_button(button),
                 down: state == ElementState::Pressed,
             },
-            &DeviceEvent::MouseWheel { delta } => {
-                let (dx, dy, pixels) = match delta {
-                    MouseScrollDelta::LineDelta(x, y) => (x, y, false),
-                    MouseScrollDelta::PixelDelta(p) => {
-                        use miraculix::cast::Cast;
-                        (p.x.nearest_as(), p.y.nearest_as(), true)
-                    }
-                };
-                Event::MouseWheel {
-                    device,
-                    seat: None,
-                    dx,
-                    dy,
-                    pixels,
-                }
-            }
+            &DeviceEvent::MouseWheel { delta } => wheel(device, delta),
             _ => return,
         };
         self.feed(event);
     }
 
-    /// Feeds one of winit's window events; only touches are taken.
+    /// Feeds one of winit's window events: touches, and on Wayland, which
+    /// sends them as nothing else, keys, mouse buttons and the wheel.
     pub fn feed_window_event(&mut self, event: &WindowEvent) {
+        #[cfg(feature = "keyboard")]
+        self.feed_wayland_input(event);
         #[cfg(feature = "touch")]
         if let WindowEvent::Touch(touch) = event {
             let device = self.winit_device(touch.device_id, Kind::Touch);
@@ -87,9 +87,43 @@ impl Automatix {
         let _ = (event, TouchPhase::Started, Phase::Down);
     }
 
+    /// Keys, mouse buttons and the wheel from a window event, on Wayland
+    /// only: elsewhere they come as device events, and taking both would
+    /// count each twice.
+    #[cfg(feature = "keyboard")]
+    fn feed_wayland_input(&mut self, event: &WindowEvent) {
+        let event = match event {
+            WindowEvent::KeyboardInput {
+                device_id,
+                event,
+                is_synthetic: false,
+            } if is_wayland(*device_id) && !event.repeat => Event::Key {
+                device: self.winit_device(*device_id, Kind::Keyboard),
+                seat: None,
+                scancode: scancode(event.physical_key),
+                down: event.state == ElementState::Pressed,
+            },
+            &WindowEvent::MouseInput {
+                device_id,
+                state,
+                button,
+            } if is_wayland(device_id) => Event::MouseButton {
+                device: self.winit_device(device_id, Kind::Mouse),
+                seat: None,
+                button: window_mouse_button(button),
+                down: state == ElementState::Pressed,
+            },
+            &WindowEvent::MouseWheel {
+                device_id, delta, ..
+            } if is_wayland(device_id) => wheel(self.winit_device(device_id, Kind::Mouse), delta),
+            _ => return,
+        };
+        self.feed(event);
+    }
+
     /// The device behind winit's `id`, registered as `kind` when new.
     fn winit_device(&mut self, id: winit::event::DeviceId, kind: Kind) -> DeviceId {
-        if let Some(&device) = self.winit_ids.get(&id) {
+        if let Some(&device) = self.winit_ids.get(&(id, kind)) {
             return device;
         }
         let path = persistent_id(id);
@@ -101,7 +135,7 @@ impl Automatix {
             Kind::Gamepad => "Gamepad",
         };
         let device = self.feed_device(kind, name, vendor, product, path);
-        self.winit_ids.insert(id, device);
+        self.winit_ids.insert((id, kind), device);
         device
     }
 }
@@ -118,6 +152,51 @@ fn kind_of(event: &DeviceEvent) -> Option<Kind> {
             Some(Kind::Mouse)
         }
         _ => None,
+    }
+}
+
+/// A wheel turn from `device`, in lines or pixels.
+fn wheel(device: DeviceId, delta: MouseScrollDelta) -> Event {
+    let (dx, dy, pixels) = match delta {
+        MouseScrollDelta::LineDelta(x, y) => (x, y, false),
+        MouseScrollDelta::PixelDelta(p) => {
+            use miraculix::cast::Cast;
+            (p.x.nearest_as(), p.y.nearest_as(), true)
+        }
+    };
+    Event::MouseWheel {
+        device,
+        seat: None,
+        dx,
+        dy,
+        pixels,
+    }
+}
+
+/// Whether an event comes from Wayland: there every device has winit's
+/// dummy id, which X11 (ids from 2 on) never uses.
+pub(crate) fn is_wayland(id: winit::event::DeviceId) -> bool {
+    cfg!(all(
+        unix,
+        not(any(
+            target_os = "macos",
+            target_os = "ios",
+            target_os = "android"
+        ))
+    )) && id == winit::event::DeviceId::dummy()
+}
+
+/// A mouse button as a window event names it.
+#[cfg(feature = "keyboard")]
+fn window_mouse_button(button: winit::event::MouseButton) -> MouseButton {
+    use winit::event::MouseButton as W;
+    match button {
+        W::Left => MouseButton::Left,
+        W::Right => MouseButton::Right,
+        W::Middle => MouseButton::Middle,
+        W::Back => MouseButton::Back,
+        W::Forward => MouseButton::Forward,
+        W::Other(n) => MouseButton::Other(n),
     }
 }
 
@@ -175,6 +254,67 @@ pub(crate) fn usb_ids(path: &str) -> (u16, u16) {
         u16::from_str_radix(upper.get(at..at + 4)?, 16).ok()
     };
     (hex("VID_").unwrap_or(0), hex("PID_").unwrap_or(0))
+}
+
+/// Wayland's input, for the hub's test: every device on the same dummy
+/// id, keys and clicks from the window.
+#[cfg(all(test, feature = "keyboard"))]
+pub(crate) fn check_wayland(hub: &mut Automatix) {
+    use winit::event::{MouseButton as Button, RawKeyEvent};
+    use winit::keyboard::{KeyCode, PhysicalKey};
+    let wayland = cfg!(all(
+        unix,
+        not(any(
+            target_os = "macos",
+            target_os = "ios",
+            target_os = "android"
+        ))
+    ));
+    hub.drain().for_each(drop);
+    let id = winit::event::DeviceId::dummy();
+    hub.feed_device_event(id, &DeviceEvent::MouseMotion { delta: (1.0, 2.0) });
+    hub.feed_window_event(&WindowEvent::MouseInput {
+        device_id: id,
+        state: ElementState::Pressed,
+        button: Button::Left,
+    });
+    hub.feed_device_event(
+        id,
+        &DeviceEvent::Key(RawKeyEvent {
+            physical_key: PhysicalKey::Code(KeyCode::KeyA),
+            state: ElementState::Pressed,
+        }),
+    );
+    let events: Vec<Event> = hub.drain().collect();
+    let added = events
+        .iter()
+        .filter(|e| matches!(e, Event::Added(_)))
+        .count();
+    assert_eq!(added, 2, "one id, but a mouse and a keyboard");
+    let clicks = events
+        .iter()
+        .filter(|e| {
+            matches!(
+                e,
+                Event::MouseButton {
+                    button: MouseButton::Left,
+                    down: true,
+                    ..
+                }
+            )
+        })
+        .count();
+    assert_eq!(
+        clicks,
+        usize::from(wayland),
+        "clicks from the window only on Wayland"
+    );
+    hub.feed_device_event(id, &DeviceEvent::Removed);
+    let removed = hub
+        .drain()
+        .filter(|e| matches!(e, Event::Removed(_)))
+        .count();
+    assert_eq!(removed, 2, "both go with their id");
 }
 
 #[cfg(test)]
