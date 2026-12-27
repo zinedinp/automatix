@@ -40,6 +40,16 @@ const RELOAD_UDEV: Fix = Fix::Steps(
     "Then reload the rules (sudo udevadm control --reload-rules && sudo udevadm trigger) \
      and plug the controller in again.",
 );
+/// Before 73, so logind's `73-seat-late.rules` still sees the tag.
+const WII_RULE: Fix = Fix::Steps(
+    "Create /etc/udev/rules.d/70-wii-controllers.rules as root, with this line: \
+     KERNEL==\"hidraw*\", KERNELS==\"0005:057E:0306.*|0005:057E:0330.*\", MODE=\"0660\", \
+     TAG+=\"uaccess\"",
+);
+const RELOAD_UDEV_WIRELESS: Fix = Fix::Steps(
+    "Then reload the rules (sudo udevadm control --reload-rules && sudo udevadm trigger) \
+     and turn the controller off and on again.",
+);
 const ZADIG: Fix = Fix::Download {
     name: "Zadig",
     url: "https://zadig.akeo.ie/",
@@ -102,6 +112,7 @@ pub(super) fn fixes(issue: &Issue, os: Os) -> Vec<Fix> {
             fixes.extend([STEAM_DEVICES, RELOAD_UDEV]);
             fixes
         }
+        Issue::WiiNeedsUdevRule => vec![WII_RULE, RELOAD_UDEV_WIRELESS],
         Issue::GameCubeAdapterNeedsWinUsb => vec![
             Fix::Install {
                 manager: PackageManager::Winget,
@@ -161,6 +172,14 @@ mod tests {
         );
         let arch = fixes(&Issue::NoHidAccess, Os::Linux(Distro::Arch));
         assert_eq!(arch, [STEAM_DEVICES, RELOAD_UDEV], "Valve's own rules");
+    }
+
+    #[test]
+    fn a_wii_pad_gets_its_own_rule_not_valves() {
+        for distro in [Distro::Debian, Distro::Arch] {
+            let found = fixes(&Issue::WiiNeedsUdevRule, Os::Linux(distro));
+            assert_eq!(found, [WII_RULE, RELOAD_UDEV_WIRELESS]);
+        }
     }
 
     #[test]

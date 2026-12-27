@@ -192,6 +192,11 @@ pub(super) unsafe fn describe(
                 caps.insert(Caps::RUMBLE);
                 caps.insert(Caps::PLAYER_LED);
             }
+            // SDL's Wii driver sets the four lights from the player index
+            // too, and does not say so either.
+            if matches!(family, Family::WiiUPro | Family::WiiRemote) && by_hidapi(pad) {
+                caps.insert(Caps::PLAYER_LED);
+            }
         }
 
         let mut device = Device::new(id, Kind::Gamepad, name);

@@ -118,6 +118,12 @@ families! {
     JoyCon2Pair = Nintendo, "joycon2_pair" -> SwitchPro;
     /// GameCube pads: through the Wii U adapter or the Switch 2's own.
     GameCube = Nintendo, "gamecube" -> SwitchPro;
+    /// The Wii U Pro Controller, over Bluetooth only.
+    ///
+    /// **Warning:** on Linux its player lights and battery level need a udev
+    /// rule that `steam-devices` does not have
+    /// ([`Issue::WiiNeedsUdevRule`](crate::Issue::WiiNeedsUdevRule)). The
+    /// README says how to pair it and what to do when it does not reconnect.
     WiiUPro = Nintendo, "wiiu_pro" -> SwitchPro;
     /// A Wii Remote, alone or with Nunchuk or Classic Controller.
     WiiRemote = Nintendo, "wii_remote" -> SwitchPro;
@@ -262,6 +268,20 @@ mod tests {
                 NINTENDO,
                 0x0330,
                 "Nintendo Wii U Pro Controller",
+                Family::WiiUPro,
+            ),
+            (
+                PadType::Standard,
+                NINTENDO,
+                0x0330,
+                "Nintendo Wii Remote Pro Controller",
+                Family::WiiUPro,
+            ),
+            (
+                PadType::Standard,
+                NINTENDO,
+                0x0330,
+                "Nintendo RVL-CNT-01-UC",
                 Family::WiiUPro,
             ),
             (

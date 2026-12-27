@@ -183,7 +183,7 @@ struct Pad {
     /// The first raw axis of its buttons' pressure, in
     /// [`Button::PRESSURE`]'s order (PlayStation 3).
     pressure: Option<u8>,
-    /// The player index that shows no seat: all lights off.
+    /// The player index that shows no seat: all lights off (Wii: all on).
     unseated: c_int,
 }
 
@@ -469,7 +469,8 @@ impl Backend {
         }
     }
 
-    /// The player index that turns a new pad's player lights off. SDL's
+    /// The player index that turns a new pad's player lights off (on Wii
+    /// pads SDL then lights all four, as it does for the eighth seat). SDL's
     /// own is -1, but its PS3 driver for Sony's Windows driver (and
     /// DsHidMini) then writes past its report (SDL 3.4); any index past the
     /// four lights turns them all off there. The seats end before

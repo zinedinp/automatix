@@ -141,7 +141,10 @@ fn distro(os_release: &str) -> Distro {
 pub(crate) struct Host {
     pub(crate) os: Os,
     /// Linux: some `/dev/hidraw*` exists but cannot be opened.
+    /// Wii pads aside.
     pub(crate) hidraw_blocked: bool,
+    /// Linux: the same for a Wii pad, which needs a rule of its own.
+    pub(crate) wii_hidraw_blocked: bool,
     /// Windows: PlayStation 3 pads on the DsHidMini driver.
     pub(crate) dshidmini: DsHidMini,
     /// Linux and the BSDs: a Wayland session (`WAYLAND_DISPLAY` set).
@@ -161,7 +164,8 @@ impl Host {
     pub(crate) fn current() -> Self {
         Self {
             os: Os::current(),
-            hidraw_blocked: cfg!(target_os = "linux") && hidraw_blocked(),
+            hidraw_blocked: cfg!(target_os = "linux") && hidraw_blocked(needs_hidraw),
+            wii_hidraw_blocked: cfg!(target_os = "linux") && hidraw_blocked(is_wii),
             dshidmini: dshidmini(),
             wayland_session: cfg!(all(
                 unix,
@@ -186,38 +190,51 @@ fn dshidmini() -> DsHidMini {
     DsHidMini::default()
 }
 
-/// Whether some `/dev/hidraw*` of a PlayStation, Nintendo or Steam
-/// controller exists but cannot be opened for reading and writing.
+/// Whether some `/dev/hidraw*` of a controller `wanted` picks by its vendor
+/// and product exists but may not be opened for reading and writing. Any
+/// other error is no matter of access: a Bluetooth pad's node fails to open
+/// while the pad disconnects.
 ///
-/// Only those: the udev rules open up controllers, and the HID nodes of
+/// Only controllers: the udev rules open up those, and the HID nodes of
 /// keyboards, mice and headsets stay root's on every system.
-fn hidraw_blocked() -> bool {
+fn hidraw_blocked(wanted: fn(u16, u16) -> bool) -> bool {
     let Ok(entries) = std::fs::read_dir("/sys/class/hidraw") else {
         return false;
     };
     entries.filter_map(Result::ok).any(|e| {
         let uevent = std::fs::read_to_string(e.path().join("device/uevent")).unwrap_or_default();
-        hid_vendor(&uevent).is_some_and(needs_hidraw)
+        hid_ids(&uevent).is_some_and(|(vendor, product)| wanted(vendor, product))
             && std::fs::OpenOptions::new()
                 .read(true)
                 .write(true)
                 .open(std::path::Path::new("/dev").join(e.file_name()))
-                .is_err()
+                .is_err_and(|error| error.kind() == std::io::ErrorKind::PermissionDenied)
     })
 }
 
-/// The vendor in a HID device's `uevent`: `HID_ID=bus:vendor:product`, in
-/// hex.
-fn hid_vendor(uevent: &str) -> Option<u16> {
+/// The vendor and product in a HID device's `uevent`:
+/// `HID_ID=bus:vendor:product`, in hex.
+fn hid_ids(uevent: &str) -> Option<(u16, u16)> {
     let id = uevent.lines().find_map(|l| l.strip_prefix("HID_ID="))?;
-    let vendor = id.split(':').nth(1)?;
-    u32::from_str_radix(vendor, 16).ok()?.try_into().ok()
+    let mut ids = id
+        .split(':')
+        .skip(1)
+        .map(|id| u32::from_str_radix(id, 16).ok()?.try_into().ok());
+    Some((ids.next()??, ids.next()??))
 }
 
-/// Whether SDL drives this vendor's pads through their HID nodes.
-fn needs_hidraw(vendor: u16) -> bool {
+/// Whether SDL drives this pad through its HID node, and Valve's udev rules
+/// open that up.
+fn needs_hidraw(vendor: u16, product: u16) -> bool {
     use crate::controller::vendor::{nintendo, sony, valve};
-    [sony::ID, nintendo::ID, valve::ID].contains(&vendor)
+    [sony::ID, nintendo::ID, valve::ID].contains(&vendor) && !is_wii(vendor, product)
+}
+
+/// Whether this is a Wii Remote or Wii U Pro Controller: SDL drives them
+/// through their HID nodes too, but Valve's udev rules leave them out.
+fn is_wii(vendor: u16, product: u16) -> bool {
+    use crate::controller::vendor::nintendo;
+    vendor == nintendo::ID && [nintendo::WII_REMOTE, nintendo::WII_SHARED].contains(&product)
 }
 
 #[cfg(test)]
@@ -265,11 +282,18 @@ mod tests {
         let dualsense = uevent("0003:0000054C:00000CE6");
         let joycon = uevent("0005:0000057E:00002006");
         let mouse = uevent("0003:00001B1C:00001B4C");
-        assert_eq!(hid_vendor(&dualsense), Some(0x054c));
-        assert_eq!(hid_vendor(&joycon), Some(0x057e));
-        assert_eq!(hid_vendor("HID_NAME=x\n"), None);
-        assert!(hid_vendor(&dualsense).is_some_and(needs_hidraw));
-        assert!(hid_vendor(&joycon).is_some_and(needs_hidraw));
-        assert!(!hid_vendor(&mouse).is_some_and(needs_hidraw));
+        let wii_u_pro = uevent("0005:0000057E:00000330");
+        assert_eq!(hid_ids(&dualsense), Some((0x054c, 0x0ce6)));
+        assert_eq!(hid_ids(&joycon), Some((0x057e, 0x2006)));
+        assert_eq!(hid_ids("HID_NAME=x\n"), None);
+        assert_eq!(hid_ids("HID_ID=0003:0000054C\n"), None);
+        let is = |uevent: &str, wanted: fn(u16, u16) -> bool| {
+            hid_ids(uevent).is_some_and(|(vendor, product)| wanted(vendor, product))
+        };
+        assert!(is(&dualsense, needs_hidraw) && !is(&dualsense, is_wii));
+        assert!(is(&joycon, needs_hidraw) && !is(&joycon, is_wii));
+        assert!(!is(&mouse, needs_hidraw) && !is(&mouse, is_wii));
+        assert!(is(&wii_u_pro, is_wii), "has a rule of its own");
+        assert!(!is(&wii_u_pro, needs_hidraw), "not in Valve's rules");
     }
 }

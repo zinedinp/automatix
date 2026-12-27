@@ -65,6 +65,10 @@ pub enum Issue {
     /// and Steam drivers cannot run; their pads lose features or are not
     /// seen. Udev rules fix it.
     NoHidAccess,
+    /// Linux: the same for a Wii Remote or Wii U Pro Controller. The usual
+    /// udev rules leave them out; they need one of their own. Until then the
+    /// system's driver reads them, without player lights and battery.
+    WiiNeedsUdevRule,
     /// Windows: the GameCube adapter is plugged in but no pad shows up; it
     /// needs the WinUSB driver.
     GameCubeAdapterNeedsWinUsb,
@@ -103,6 +107,7 @@ impl Issue {
                 ..
             } => Severity::Broken,
             Self::NoHidAccess
+            | Self::WiiNeedsUdevRule
             | Self::Ps3NeedsSxsMode
             | Self::SteamInputHidesSensors(_)
             | Self::Limited { .. } => Severity::Degraded,
@@ -128,6 +133,10 @@ impl std::fmt::Display for Issue {
             Self::NoHidAccess => f.write_str(
                 "This system does not let games open controllers directly: PlayStation, \
                  Nintendo and Steam controllers may lose rumble, lights and motion, or not work",
+            ),
+            Self::WiiNeedsUdevRule => f.write_str(
+                "This system does not let games open the Wii controller directly: it works \
+                 without its player lights and battery level",
             ),
             Self::GameCubeAdapterNeedsWinUsb => f.write_str(
                 "The GameCube controller adapter is plugged in but needs the WinUSB driver",

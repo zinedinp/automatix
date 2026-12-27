@@ -61,6 +61,9 @@ fn issues(inputs: &Inputs<'_>) -> Vec<Issue> {
     if inputs.host.hidraw_blocked && matches!(inputs.host.os, Os::Linux(_)) {
         issues.push(Issue::NoHidAccess);
     }
+    if inputs.host.wii_hidraw_blocked && matches!(inputs.host.os, Os::Linux(_)) {
+        issues.push(Issue::WiiNeedsUdevRule);
+    }
     // Steam, an X11 client, never sees a native Wayland window focused,
     // and sends its virtual pads input only while the game's window is.
     if inputs.host.wayland_session && inputs.window != Window::Other {
@@ -172,6 +175,7 @@ mod tests {
         Host {
             os,
             hidraw_blocked: false,
+            wii_hidraw_blocked: false,
             dshidmini: DsHidMini::default(),
             wayland_session: false,
         }
@@ -319,6 +323,7 @@ mod tests {
             host: Host {
                 os: Os::Linux(Distro::Debian),
                 hidraw_blocked: true,
+                wii_hidraw_blocked: false,
                 dshidmini: DsHidMini::default(),
                 wayland_session: false,
             },

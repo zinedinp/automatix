@@ -34,6 +34,9 @@ player seats.
   download page, or the steps to take. Commands a device cannot carry out
   fail with the reason: `rumble()` on a streaming tool's virtual pad returns
   `Unsupported { feature: Rumble, reason: Remapper }`.
+- **Bluetooth pads** are paired in the system's own settings and then show up
+  like any other. A Wii U Pro Controller needs a little more on Linux: see
+  [below](#wii-u-pro-controller-on-linux).
 - **What it is.** `Family` names the controller for its button glyphs.
   `Requirement` (`FULL_3D`, `CLASSIC_2D`, `POINTER` or your own) says whether
   a pad has what a game needs.
@@ -115,12 +118,64 @@ compiler.
 | macOS | Xcode command line tools (`xcode-select --install`), `brew install cmake` |
 | FreeBSD | `pkg install cmake pkgconf` |
 
+## Wii U Pro Controller on Linux
+
+It speaks only Bluetooth; its USB port just charges it. It needs:
+
+| What | Why |
+|---|---|
+| A Bluetooth adapter, BlueZ (`bluez`) and `bluetoothctl` (Arch: `bluez-utils`) | to pair and connect |
+| The kernel's `hid-wiimote` module (most distributions have it) | buttons, sticks and rumble |
+| A udev rule, step 3 | player lights and battery level |
+
+1. **Pair it once.** Start `bluetoothctl`, enter `scan bredr`, and press the
+   red SYNC button on the controller's back until its lights blink. When
+   `Nintendo RVL-CNT-01-UC` shows up, enter these with its address. It asks for
+   no PIN.
+
+   ```
+   pair XX:XX:XX:XX:XX:XX
+   trust XX:XX:XX:XX:XX:XX
+   connect XX:XX:XX:XX:XX:XX
+   ```
+
+2. **From then on press HOME** to connect it. SYNC is only for pairing.
+3. **Add the udev rule**, then turn the controller off and on again:
+
+   ```sh
+   echo 'KERNEL=="hidraw*", KERNELS=="0005:057E:0306.*|0005:057E:0330.*", MODE="0660", TAG+="uaccess"' | sudo tee /etc/udev/rules.d/70-wii-controllers.rules
+   sudo udevadm control --reload-rules && sudo udevadm trigger
+   ```
+
+4. **Check it** with `cargo run --example button_map --features controller`.
+
+> **Warning**
+>
+> - **`steam-devices` is not enough.** Its rules leave the Wii controllers out.
+>   Without the rule above the pad still works, but shows no seat and no
+>   battery level; `diagnostics()` then reports `WiiNeedsUdevRule`.
+> - **It blinks and turns off after HOME?** The adapter may not accept incoming
+>   connections, although the pad is paired. Turn that on (`hci0` is the first
+>   adapter); it may be needed again after a restart:
+>
+>   ```sh
+>   busctl --system set-property org.bluez /org/bluez/hci0 org.bluez.Adapter1 Connectable b true
+>   ```
+>
+> - **Cheap adapters can drop the connection.** Many with the USB id
+>   `0a12:0001` are copies of a CSR chip with known faults on Linux. Try another
+>   USB port, away from USB 3 devices, or another adapter.
+> - **Just turned off, it can still count as connected** for some seconds, until
+>   Bluetooth gives up on it.
+> - **The Wii U GamePad**, the one with the screen, does not work: it uses Wi-Fi,
+>   not Bluetooth.
+
 ## Systems
 
 | System | Gamepads | Keyboard, mouse, touch | Checked by |
 |---|---|---|---|
 | Windows | yes | yes | CI, built and unit-tested here |
-| Linux | yes | yes, X11 and Wayland (one keyboard, one mouse on Wayland) | CI, built and run here (KDE Wayland and XWayland, DualSense over USB) |
+| Linux | yes | yes, X11 and Wayland (one keyboard, one mouse on Wayland) | CI, built and run here (KDE Wayland and XWayland, DualSense over USB, Wii U Pro Controller over Bluetooth) |
 | macOS | yes | yes | CI |
 | FreeBSD | yes | yes | CI (VM) |
 | NetBSD, OpenBSD | not yet built | yes | type-checked |
